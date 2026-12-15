@@ -110,11 +110,15 @@ src/lib.rs                  plugin entry: metadata, commands, events, GUI, sideb
 src/config.rs               config.toml layout, defaults, load/save
 src/status.rs               server-list ping and the status cache
 build.ps1 / build.sh        build and copy the wasm to publish/
+scripts/wasm-report.ps1     size, SHA-256 and WIT ABI version of a built wasm
 rust-toolchain.toml         toolchain and target for reproducible builds
 Cargo.toml                  release profile: opt-level "z", fat LTO, panic abort, strip
+NOTES.md                    open limitations and optimization notes
 ```
 
 ## Limitations
+
+A longer write-up of every open item — what was tried, what the host does instead, and what the 2.0/2.2 rewrites taught — is in [NOTES.md](NOTES.md).
 
 - **Item titles are italic.** Pumpkin 0.2.2 stores a custom item name but drops its style on the way to the client, so `italic = false` never arrives. Colour and bold do work when written as `&` codes inside the text. Use `name_mode = "lore"` for an upright title.
 - **Left-clicking a block with a lobby item is unreliable in adventure mode.** The block-interact, block-damage and block-break events do not fire for a locked item in adventure mode, and the packet-level fallback (`s-player-action`) arrives without its body decoded. Right-click works everywhere; the vanilla use animation plays on left click even when the action is not delivered.
