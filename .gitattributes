@@ -1,0 +1,4 @@
+# Keep the repo LF so build.sh survives a Linux checkout.
+* text=auto eol=lf
+*.png binary
+*.wasm binary
