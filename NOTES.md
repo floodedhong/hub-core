@@ -57,6 +57,14 @@ Some drag and hotbar-swap paths reach no handler at all. The fix is not an event
 
 The sidebar total is the lobby's own players plus the online count of every backend that replied to its ping. A backend that is down contributes zero, and a backend whose `host`/`port` is wrong looks identical to an empty one.
 
+## Host bugs worked around
+
+### "Wrong teleport id" on every first join (Pumpkin 0.2.2)
+
+On Pumpkin 0.2.2 the host tracks a single pending teleport per player. A confirm that arrives with any id other than the newest pending one kicks the player with `Wrong teleport id`. The join flow sends a teleport to the world spawn *before* `PlayerJoinEvent`; the plugin's delayed hub teleport a few ticks later replaced that pending id, and a first-join client confirmed the spawn teleport only after loading terrain — too late, so it was kicked.
+
+2.2.1 cancels the host's join teleport in a `PlayerTeleportEvent` handler (any teleport from a player that has not produced a `PlayerJoinEvent` yet) and lets the existing delayed task send the only position packet. Every player's confirm then matches. Upstream fixed the host side in PR #3466, which shipped after 0.2.2; removing this workaround requires moving to the async API / ABI 0.2.0.
+
 ## What optimizing taught us
 
 The 2.0.0 rewrite took `lib.rs` from 1581 to 1280 lines and the wasm from 957 KB to 881 KB. 2.2.0 then made the plugin faster and slightly *bigger*: 1321 lines, 884.6 KB. That is the main lesson — bytes are not the metric, work per tick is.

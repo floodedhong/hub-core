@@ -21,6 +21,7 @@ use pumpkin_plugin_api::events::inventory::InventoryDragEvent;
 use pumpkin_plugin_api::events::player::{
     InventoryClickEvent, InventoryCloseEvent, PlayerDropItemEvent, PlayerInteractEntityEvent,
     PlayerInteractEvent, PlayerJoinEvent, PlayerLeaveEvent, PlayerRespawnEvent,
+    PlayerTeleportEvent,
 };
 use pumpkin_plugin_api::events_wit::EventPriority;
 use pumpkin_plugin_api::gui::Gui;
@@ -62,6 +63,9 @@ static OPEN_AT: LazyLock<Mutex<HashMap<Key, u64>>> = LazyLock::new(Default::defa
 static LAST_USE: LazyLock<Mutex<HashMap<Key, u64>>> = LazyLock::new(Default::default);
 /// Players whose scoreboard already carries our objective this session.
 static SIDEBAR_INIT: LazyLock<Mutex<HashSet<Key>>> = LazyLock::new(Default::default);
+/// Players that have already produced a join event. A teleport before that is the
+/// host's own spawn teleport, which we replace (see `TeleportHandler`).
+static JOINED: LazyLock<Mutex<HashSet<Key>>> = LazyLock::new(Default::default);
 /// Lines currently on the sidebar, needed to remove exactly those again.
 static SIDEBAR_LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static TICKS: AtomicU64 = AtomicU64::new(0);
@@ -705,6 +709,48 @@ fn refresh_sidebar(server: &Server, cfg: &Config, force: bool) {
 // Events
 // ---------------------------------------------------------------------------
 
+fn mark_joined(player: &Player) {
+    if let Ok(mut guard) = JOINED.lock() {
+        guard.insert(key_of(player));
+    }
+}
+
+fn unmark_joined(player: &Player) {
+    if let Ok(mut guard) = JOINED.lock() {
+        guard.remove(&key_of(player));
+    }
+}
+
+fn is_joined(player: &Player) -> bool {
+    JOINED
+        .lock()
+        .map(|guard| guard.contains(&key_of(player)))
+        .unwrap_or(true)
+}
+
+/// Pumpkin 0.2.2 (the latest build for MC 26.3) kicks a player with "Wrong teleport
+/// id" when a teleport confirm arrives for any id other than the newest pending one.
+/// On join the host sends its own teleport to the world spawn; our hub teleport a few
+/// ticks later replaces the pending id, and a first-join client confirms the spawn
+/// teleport only after its terrain finished loading, so the mismatch kicks it.
+/// Cancel the host's join teleport instead: the delayed task in `JoinHandler` then
+/// sends the only position packet, and the client's confirm always matches.
+/// Upstream fixed the host side in PR #3466, which shipped after 0.2.2.
+struct TeleportHandler;
+
+impl EventHandler<PlayerTeleportEvent> for TeleportHandler {
+    fn handle(
+        &self,
+        _server: Server,
+        mut event: pumpkin_plugin_api::events_wit::PlayerTeleportEventData,
+    ) -> pumpkin_plugin_api::events_wit::PlayerTeleportEventData {
+        if !is_joined(&event.player) {
+            event.cancelled = true;
+        }
+        event
+    }
+}
+
 struct JoinHandler;
 
 impl EventHandler<PlayerJoinEvent> for JoinHandler {
@@ -719,6 +765,7 @@ impl EventHandler<PlayerJoinEvent> for JoinHandler {
         // A player kicked with a window open leaves a stale marker behind.
         unmark_open(player);
         sidebar_forget(player);
+        mark_joined(player);
 
         if cfg.hub.clear_inventory {
             player.get_inventory().clear_main();
@@ -762,6 +809,7 @@ impl EventHandler<PlayerLeaveEvent> for LeaveHandler {
         event: pumpkin_plugin_api::events_wit::PlayerLeaveEventData,
     ) -> pumpkin_plugin_api::events_wit::PlayerLeaveEventData {
         sidebar_forget(&event.player);
+        unmark_joined(&event.player);
         // `{total}` includes this lobby, so everyone else's row must drop.
         refresh_sidebar(&server, &config(), true);
         event
@@ -1230,6 +1278,9 @@ impl Plugin for HubCore {
             .register_event_handler(LeaveHandler, EventPriority::Normal, true)
             .map_err(|err| format!("leave handler: {err}"))?;
         context
+            .register_event_handler(TeleportHandler, EventPriority::Normal, true)
+            .map_err(|err| format!("teleport handler: {err}"))?;
+        context
             .register_event_handler(InteractHandler, EventPriority::Normal, true)
             .map_err(|err| format!("interact handler: {err}"))?;
         context
@@ -1297,6 +1348,7 @@ impl Plugin for HubCore {
         let players = context.get_server().get_all_players();
         let local = players.len() as u32;
         for player in players {
+            mark_joined(&player);
             init_sidebar(&player, &cfg, local);
         }
 
